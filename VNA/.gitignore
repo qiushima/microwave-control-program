@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+viewer.ini
+*.csv
+*.png

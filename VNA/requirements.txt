@@ -1,0 +1,4 @@
+numpy>=2,<3
+PySide6-Essentials>=6.7,<7
+pyqtgraph>=0.14,<0.15
+PyVISA>=1.14,<2
