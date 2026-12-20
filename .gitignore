@@ -1,0 +1,26 @@
+# Python and IDE files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.vscode/
+.idea/
+.env
+.env.*
+# Lab records and local exports
+reports/
+data/
+*.log
+*.tmp
+*.partial
+*.h5
+*.hdf5
+*.csv
+*.npz
+*.s1p
+*.s2p
+*.zip
+Thumbs.db
+.DS_Store

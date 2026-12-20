@@ -1,0 +1,7 @@
+PySide6-Essentials>=6.7,<7
+pyqtgraph>=0.14,<0.15
+PyVISA>=1.14,<2
+numpy>=2.0,<3
+scipy>=1.13,<2
+pandas>=2.2,<4
+h5py>=3.11,<4

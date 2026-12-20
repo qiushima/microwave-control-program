@@ -1,0 +1,9 @@
+{
+  "max_dbm": 0,
+  "gain_db": 0,
+  "loss_db": 20,
+  "input_limit_dbm": -10,
+  "timeout_ms": 4000,
+  "enbw_factor": 1.0,
+  "backend": ""
+}

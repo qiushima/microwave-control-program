@@ -1,0 +1,10 @@
+{
+  "GPIB0::17::INSTR": {
+    "manufacturer": "HEWLETT-PACKARD",
+    "model": "83650B"
+  },
+  "GPIB0::30::INSTR": {
+    "manufacturer": "HP",
+    "model": "8565E"
+  }
+}
