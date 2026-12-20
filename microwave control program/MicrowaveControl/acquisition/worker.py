@@ -21,8 +21,9 @@ class Job(QThread):
     def run(self):
         try:
             self.fn(self)
-        except InterruptedError:
-            pass
+        except InterruptedError as exc:
+            if not self.stop.is_set():
+                self.error.emit(f"Operation interrupted • {exc}")
         except Exception as e:
             self.error.emit(f"{type(e).__name__} • {e}")
 

@@ -10,11 +10,15 @@ A Windows desktop application for an HP 8565E spectrum analyzer and an HP 83650B
 
 [Application source](microwave%20control%20program/MicrowaveControl/) · [Operating guide and verification status](microwave%20control%20program/MicrowaveControl/README.md)
 
+## 2D Frequency Scan
+
+The [scan guide](microwave%20control%20program/MicrowaveControl/README.md#2d-frequency-scan) covers discrete generator steps, the fixed analyzer window, RF output review, live power maps and automatic CSV and HDF5 saving. The automated scan has been tested offline with mocked VISA instruments.
+
 ## Bench use
 
 Use an existing compatible VISA installation. Confirm exclusive bench time before connecting. Verify the instrument addresses, signal path, attenuation and equipment limits for your setup. The included configuration is an example. The 20 dB loss value is an assumption.
 
-RF output has separate controls. Disconnecting or closing the application leaves physical output unchanged. Check the generator before leaving the bench.
+During a 2D scan, closing the window stops the scan and requests RF OFF. Outside a scan, closing or disconnecting leaves RF unchanged. Always verify the output on the generator before leaving the bench.
 
 ## Tests
 

@@ -87,7 +87,7 @@ class Session:
                 self.close()
                 raise
 
-    def execute(self, action, *, edits=None):
+    def execute(self, action, *, edits=None, cancelled=None):
         with self.lock:
             if self.io is None:
                 raise RuntimeError("Disconnected. Reconnect before retrying.")
@@ -121,7 +121,11 @@ class Session:
                 baseline, changes = edits
                 sa.commands(baseline, changes)
                 try:
-                    return sa.configure(self.io, baseline, changes)
+                    return sa.configure(self.io, baseline, changes, cancelled=cancelled)
+                except InterruptedError:
+                    if cancelled is None or not cancelled.is_set():
+                        self.close()
+                    raise
                 except Exception as exc:
                     self.close()
                     raise RuntimeError(
@@ -132,8 +136,8 @@ class Session:
                 "8565E": {
                     "read": sa.settings, "full": sa.all_settings,
                     "snapshot": sa.snapshot, "snapshot_b": lambda io: sa.snapshot(io, "B"),
-                    "sweep": lambda io: sa.snapshot(io, "A", fresh=True),
-                    "sweep_b": lambda io: sa.snapshot(io, "B", fresh=True),
+                    "sweep": lambda io: sa.snapshot(io, "A", fresh=True, cancelled=cancelled),
+                    "sweep_b": lambda io: sa.snapshot(io, "B", fresh=True, cancelled=cancelled),
                 },
                 "83650B": {"read": gen.settings, "full": gen.all_settings, "off": gen.shutdown},
                 "SCPI-ID": {},
@@ -142,6 +146,10 @@ class Session:
                 raise ValueError("Unavailable for this profile")
             try:
                 return ops[self.profile][action](self.io)
+            except InterruptedError:
+                if cancelled is None or not cancelled.is_set():
+                    self.close()
+                raise
             except Exception:
                 self.close()
                 raise

@@ -245,6 +245,10 @@ class Connections(W.QWidget):
     def call(self, s, action, *, edits=None):
         addr = s.address
         if action == "off":
+            run = self.main.scan2d.active
+            if run is not None and s is run.source:
+                self.main.scan2d.halt()
+                return
             s.cancel_on.set()
             self.main.generator.invalidate()
         if addr in self.busy:

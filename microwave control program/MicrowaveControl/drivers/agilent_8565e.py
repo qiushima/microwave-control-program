@@ -77,7 +77,7 @@ def all_settings(io):
     return result
 
 
-def snapshot(io, channel="A", *, fresh=False):
+def snapshot(io, channel="A", *, fresh=False, cancelled=None):
     """Read a held trace or wait for one new clear-write sweep before transfer."""
     if channel not in ("A", "B"):
         raise ValueError("Select trace A or B")
@@ -100,6 +100,8 @@ def snapshot(io, channel="A", *, fresh=False):
             raise ValueError("Increase VISA timeout in Settings and reconnect before a long sweep.")
         if s["format"] == "B" and s["db_per_div"] <= 0:
             raise ValueError("Binary transfer needs log display.")
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError("Stopped before starting the analyzer sweep.")
         answer = io.query(f"SNGLS;CLRW TR{channel};TS;DONE?;")
         if float(answer.strip()) != 1:
             raise RuntimeError("8565E sweep completion not confirmed. Trace rejected.")
@@ -240,14 +242,18 @@ def commands(current: dict, changes: dict) -> list[str]:
     return result
 
 
-def configure(io, baseline: dict, changes: dict) -> tuple[dict, str]:
+def configure(io, baseline: dict, changes: dict, *, cancelled=None) -> tuple[dict, str]:
     """Called under the session lock. Reject stale edits and report actual values."""
     pending = commands(baseline, changes)
     read = all_settings if "detector" in baseline else settings
     before = read(io)
     if before != baseline:
+        if cancelled is not None:
+            raise ValueError("Analyzer changed since review. No edits sent.")
         return before, "Settings changed since last read. Nothing sent. Review the new values."
     for command in pending:
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError("Stopped during analyzer setup. Check the settings.")
         io.write(command)
     actual = read(io)
     differences = [

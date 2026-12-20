@@ -4,6 +4,10 @@
 import math
 
 
+OUTPUT_ENABLED = "Generator reports RF ON."
+SETTINGS_APPLIED = "Settings readback matches. RF remains off."
+
+
 def rf_state(io):
     state = io.query("POWER:STATE?").strip().upper()
     if state in ("0", "OFF", "+0"):
@@ -98,7 +102,7 @@ def enable(io, reviewed: dict, limits: dict, cancelled) -> tuple[dict, str]:
             return current, "Generator did not confirm RF ON."
         if cancelled.is_set():
             return current, "Shutdown requested. Check RF OFF readback."
-        return current, "Generator reports RF ON."
+        return current, OUTPUT_ENABLED
     except Exception as exc:
         try:
             shutdown(io)
@@ -293,4 +297,4 @@ def configure(io, baseline, changes, limits, cancelled):
     if actual["rf"] != "OFF":
         return actual, "Unexpected RF state. Check front panel immediately."
     return actual, ("Check readback for " + ", ".join(mismatches) if mismatches
-                    else "Settings readback matches. RF remains off.")
+                    else SETTINGS_APPLIED)

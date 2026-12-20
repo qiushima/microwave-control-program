@@ -9,6 +9,7 @@ from acquisition.worker import Job
 from gui.connection import Connections
 from gui.analyzer import Analyzer
 from gui.generator import Generator
+from gui.frequency_scan import FrequencyScan
 from gui.controls import box, button, number, scroll
 from gui.plots import Trace
 from gui.icons import icon
@@ -38,7 +39,7 @@ class MainWindow(W.QMainWindow):
         self.tabs.setUsesScrollButtons(True)
         self.config = {}
         self.sample_fields = {}
-        settings = self.settings_panel()
+        self.settings = self.settings_panel()
         self.conn = Connections(self)
         self.tabs.addTab(self.conn, "Instrument Connection")
         self.analyzer = Analyzer(self.conn)
@@ -47,6 +48,8 @@ class MainWindow(W.QMainWindow):
         self.tabs.addTab(self.generator, "Microwave Generator")
         for key in ("max_dbm", "input_limit_dbm", "gain_db", "loss_db"):
             self.config[key].valueChanged.connect(self.generator.invalidate)
+        self.scan2d = FrequencyScan(self)
+        self.tabs.addTab(self.scan2d, "2D Frequency Scan")
         self.mapping = Mapping()
         self.tabs.addTab(self.mapping, "Snapshot Map")
         self.analysis = Trace(self.log)
@@ -63,8 +66,8 @@ class MainWindow(W.QMainWindow):
             ),
             "Data Analysis",
         )
-        self.tabs.addTab(settings, "Settings")
-        for i, name in enumerate(("bench", "spectrum", "source", "map", "analysis", "settings")):
+        self.tabs.addTab(self.settings, "Settings")
+        for i, name in enumerate(("bench", "spectrum", "source", "scan", "map", "analysis", "settings")):
             self.tabs.setTabIcon(i, icon(name, 18))
         self.tabs.setIconSize(C.QSize(18,18))
         self.mode = W.QLabel()
@@ -106,6 +109,7 @@ class MainWindow(W.QMainWindow):
         self.conn.sync()
         self.analyzer.sync()
         self.generator.sync()
+        self.scan2d.sync()
         count = len(self.conn.sessions)
         if count:
             mode = f"VISA   /   {count} CONNECTED"
@@ -114,9 +118,15 @@ class MainWindow(W.QMainWindow):
         else:
             mode = "OFFLINE"
         self.mode.setText(mode)
+        self.update_rf()
+
+    def update_rf(self):
         states = []
         for s in self.conn.sessions.values():
             if s.profile == "83650B":
+                if self.scan2d.active and self.scan2d.active.source is s:
+                    states.append(f"2D scan   •   {s.address}    RF {self.scan2d.rf}")
+                    continue
                 rf = "PENDING" if s.address in self.conn.busy else self.generator.last.get(s, ({"rf":"UNKNOWN"},))[0]["rf"]
                 states.append(f"{s.address}    RF {rf} (last read)")
         text = "    /    ".join(states)
@@ -227,6 +237,7 @@ class MainWindow(W.QMainWindow):
 
     def closeEvent(self, event):
         self.analyzer.stop()
+        self.scan2d.halt()
         for s in self.conn.sessions.values():
             s.cancel_on.set()
         if self.jobs:

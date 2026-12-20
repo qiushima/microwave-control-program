@@ -4,12 +4,12 @@ Double-click **Launch Microwave Control.bat** in the parent folder or **launch.b
 
 ## LabVIEW coexistence
 
-Stay offline whenever LabVIEW may be measuring. Leave the exclusive bench checkbox empty. This also blocks instrument enumeration. Only an explicitly confirmed **Run** repeats measurements. Startup and Connect never poll. The bench can be shared **at different times**. A VISA lock cannot detect every LabVIEW or non-VISA client. An unlocked resource does not prove that the bench is idle.
+Stay offline whenever LabVIEW may be measuring. Leave the exclusive bench checkbox empty. This also blocks instrument enumeration. Only explicitly confirmed **Run** and **Start 2D Scan** requests repeat measurements. Startup and Connect never poll. The bench can be shared **at different times**. A VISA lock cannot detect every LabVIEW or non-VISA client. An unlocked resource does not prove that the bench is idle.
 
 1. Arrange exclusive bench time before using the connection tab. Confirm that the VIs, compiled applications and other users have released the instruments. Do not terminate LabVIEW.
 2. On Instrument Connection check the idle-bench box. Use **Connect** on each saved card or use **Scan instruments** to list resources. The saved entries in config/instruments.json are examples for the original instrument pair. Verify the physical address and command language before confirming Connect. The profiles guard against using SCPI-ID at the known legacy address. They do not change VISA aliases. If the bench has changed, verify the new mapping and update only the project inventory.
 3. Connect opens an exclusive session without waiting for a busy device. A failed lock ends the attempt. The app never retries with a device clear. Read Settings shows a snapshot. It does not apply physical settings. See the verification table below for tested operations.
-4. Disconnect each instrument before returning to LabVIEW. Closing the window waits for outstanding operations and closes sessions. The shared VISA manager closes with its last user. Check the local panels before restarting a VI. Disconnect and Close do not switch physical RF off.
+4. Disconnect each instrument before returning to LabVIEW. Closing the window waits for outstanding operations and closes sessions. The shared VISA manager closes with its last user. Check the local panels before restarting a VI. Closing during a 2D scan stops the scan and requests RF OFF. Outside a scan, closing or disconnecting leaves RF unchanged. Verify the output on the generator.
 5. **Emergency RF OFF** requests shutdown on connected and identified 83650B sources, from any tab. It attempts readback. This physical operation has not been bench tested. Verify locally. Other sources, including a future VNA, require their own controls. This software is not a hardware interlock.
 
 ## Installation and recovery
@@ -63,7 +63,7 @@ Use --backend with the appropriate VISA library path if multiple installations c
 
 Connect the 83650B on Instrument Connection. The last verified address was GPIB0::17::INSTR. Open **Microwave Generator**, select the connected address and click **Read Settings**. No output command is sent at startup, on connect or during readback.
 
-- **RF OFF** requests shutdown immediately on the selected generator without an enable confirmation. **Emergency RF OFF** addresses every connected generator. During a pending operation OFF is queued and a pending enable is cancelled where possible. A stalled bus or lost connection can prevent shutdown. Always verify the panel. Closing or disconnecting alone leaves RF unchanged.
+- **RF OFF** requests shutdown immediately on the selected generator without an enable confirmation. **Emergency RF OFF** addresses every connected generator. During a pending operation OFF is queued and a pending enable is cancelled where possible. A stalled bus or lost connection can prevent shutdown. Always verify the panel. Outside a 2D scan, closing or disconnecting alone leaves RF unchanged.
 - **RF ON** uses the current instrument settings. It preserves pulse modulation, carrier and level. Check the RF load, amplifiers and attenuation. Set actual gain and loss in Settings. The included 20 dB loss entry is an assumption. With no verified attenuation, do not count it toward the allowable power. Set the source and input limits for the actual equipment. The estimated input uses programmed power plus gain minus loss, without a pulse duty discount. It is not a measurement or a hardware interlock.
 - Confirm the path checkbox and review the address, power and current pulse state in the confirmation dialog. The app rereads the settings before enabling. It requires CW, fixed power, dBm, internal ALC and no active level or frequency offsets, slope, flatness correction, AM or FM. A frequency multiplier also blocks enable. Sweeps and AM/FM are available for setup only. The GUI restricts output enable to the reviewed CW configuration, including supported pulse settings. If the checks fail, read the message and verify the instrument before retrying.
 - ON and OFF use POWER:STATE and check POWER:STATE? as documented in the [8360 B-Series guide, SCPI command summary S-44](https://www.keysight.com/sc/en/assets/9018-40004/user-manuals/9018-40004.pdf). On a failed ON query the application attempts OFF. Treat errors as unknown output. Verify locally. Status reflects the last query and does not measure RF power. Physical switching has only been tested with mock I/O.
@@ -79,6 +79,37 @@ Connect the 83650B on Instrument Connection. The last verified address was GPIB0
 The application supports internal-mixer windows with edges from 30 Hz to 50 GHz, zero span or spans of at least 1 kHz, and a restricted set of bandwidth steps. Its manual time range is 50 ms to 100 s and reference range is −80 to +10 dBm in dBm mode. These are software limits. Available settings depend on analyzer mode and options. Reference level can alter coupled attenuation. Check incident power before editing it. If communication fails, some settings may already have changed. Inspect locally before reconnecting. There is no automatic rollback.
 
 The legacy commands CF, SP, RB, VB, RL and ST follow the [Keysight 8560E/EC programming reference, chapter 5](https://www.keysight.com/us/en/assets/9018-40390/installation-guides/9018-40390.pdf). A physical bench test verified a span change and a single sweep. Other edits still require hardware checks.
+
+## 2D Frequency Scan
+
+This tab steps the 83650B through **discrete CW frequencies**. Each row contains one fresh 601-point 8565E trace over the same analyzer window. The map uses analyzer frequency (GHz) on X, generator frequency (GHz) on Y and measured power (dBm) for color. This workflow has been tested with mock instrument I/O. An automated RF-enabled scan has not been verified on the physical bench.
+
+### Example scan
+
+| Setting | Initial value |
+|---|---|
+| Generator start, stop and step | 6 GHz, 7 GHz and 100 MHz |
+| Analyzer start and stop | 5 GHz and 7 GHz |
+| RBW, VBW and sweep time | 1 MHz, 1 MHz and Auto |
+| Settling after RF ON | 250 ms per row |
+| Trace | A, overwritten at each step |
+| Matrix | 11 generator frequencies × 601 analyzer points |
+
+1. Confirm exclusive bench time, connect both instruments and stop any analyzer Run. Check the actual gain, loss and power limits across all selected frequencies in **Settings**. The default 20 dB loss is only an assumption. Enter the sample metadata before starting.
+2. On **Microwave Generator**, turn RF OFF and read settings. On **Carrier**, choose CW and fixed power. Select **Set** beside **RF power**, enter the desired level in dBm and click **Apply Settings**. Verify the readback with RF still off. Use dBm, internal leveling with ALC enabled, CW/center coupling off, AM and FM off, and no offsets, multiplier, slope or flatness correction. The scan preserves programmed power and pulse settings. Verify any pulse triggering and gating separately. Resolve any instrument warnings.
+3. On **Spectrum Analyzer**, use free run, zero trigger delay, no offsets, dBm and a supported linear frequency display. ASCII format P is recommended. Check reference level, detector, averaging and input attenuation. Apply or discard outstanding edits on both panels.
+4. Open **2D Frequency Scan** and click **Read both**. Confirm the two addresses, adjust the ranges and choose the trace. The scan uses the same generator power for every row. **Settle** is the delay after RF turns on and before the analyzer starts each sweep. With 11 rows and a 250 ms delay, settling adds 2.75 seconds to the total scan time. The step must evenly divide the generator range. The scan includes both endpoints. Check that the sweep duration fits the analyzer timeout. Use **Save to…** to choose the parent folder if desired.
+5. Verify the physical RF path and check the box. Click **Start 2D Scan** and review the physical output, scan bounds and trace overwrite before confirming. This confirmation authorizes RF ON during each row. The analyzer settings are applied once with RF off and rechecked at every row. The software tunes the generator with RF off, verifies the carrier, enables RF, waits for settling, requests a new sweep and requires a completion reply. It checks the source and requests verified RF OFF before saving the row.
+6. **Pause** takes effect between rows with RF off. **Resume** continues the same run. **Stop** cancels further steps and requests RF OFF. **Emergency RF OFF** also targets other connected 83650B sources. An in-flight VISA request may take time to finish. If communication fails, check the physical RF switch immediately. Software cannot guarantee shutdown during a bus or device failure.
+7. Click any acquired map row or use the row selector to inspect the corresponding spectrum. The display scales colors to the measured range. When finished, verify RF is off locally. The last carrier and analyzer settings remain in place, including Single and View. Click **Read both** again before a new scan.
+
+### Saved results
+
+Each run creates a unique dated directory under **data** or the selected parent. **Open folder** shows the files. Earlier completed rows remain on disk after a stop. A new scan creates a new directory.
+
+- **map.h5** opens in **2D Frequency Scan → Open map**. It stores analyzer_hz, planned_generator_hz, generator_hz and power_dbm. The completed_rows attribute identifies the valid rows. Unmeasured rows are NaN. The file also contains the review settings, time and completion status.
+- **matrix.csv** contains analyzer frequencies in Hz across the header, generator frequency in Hz in column one, and raw dBm readings in the matrix.
+- **row_00001.h5**, **row_00002.h5** and subsequent files contain individual raw spectra and readbacks. Inspect a single row using **Data Analysis → Open HDF5**.
 
 ## Acquire a spectrum
 
@@ -106,8 +137,8 @@ The Lorentzian fit uses linear power and a constant background. The complex fit 
 | Status | Scope |
 |---|---|
 | Hardware verified | Windows VISA enumeration, exclusive sessions, identification and basic settings readback for both instruments. The 8565E also completed an extended read, span change, one Trace A sweep and 601-point ASCII transfer with the generator fixed at 6 GHz. |
-| Implemented, hardware unverified | Other analyzer edits, repeated sweeps, Trace B and binary transfer, generator extended readback, programming and RF switching, USB-TMC and LAN identification. Absolute amplitude calibration has not been verified. |
-| Pending | Bench comparison of all writes, trace accuracy and additional firmware/option behavior, VNA model and calibration readback, synchronized scans, additional trace formats and warning decoding. |
+| Implemented, hardware unverified | Automated 2D frequency scans and RF switching between rows.  Other analyzer edits, repeated sweeps, Trace B and binary transfer, generator extended readback, programming and RF switching, USB-TMC and LAN identification. Absolute amplitude calibration has not been verified. |
+| Pending | Bench comparison of all writes, trace accuracy and additional firmware/option behavior, VNA model and calibration readback, additional trace formats and warning decoding. |
 | Unsupported by hardware | No such determination made without identifying the actual instruments and options. |
 
 **Troubleshooting** — If no resources appear, inspect the generated report, instrument addresses and GPIB adapter in the existing NI MAX or Keysight Connection Expert installation. Check Python and VISA library architecture. Close other clients holding exclusive sessions. For missing Python packages rerun setup_env.bat after removing only the .venv/microwave.ready marker. For unexpected map blanks check the selected series and whether the metric exists for that trace. For failed writes check free space and permissions. Keep experimental files outside any folder you plan to replace.
