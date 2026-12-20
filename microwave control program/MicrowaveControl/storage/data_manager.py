@@ -31,7 +31,8 @@ def folder(sample, kind, root=None):
 def save_point(path, x, y, meta, processed=None, *, fit_record=None, reference=None):
     path = Path(path)
     tmp = path.with_name(uuid.uuid4().hex + ".partial")
-    with h5py.File(tmp, "x") as f:
+    # Segmented rows can exceed the small HDF5 attribute limit (binary traces).
+    with h5py.File(tmp, "x", track_order=True) as f:
         f.attrs["metadata"] = json.dumps(meta, ensure_ascii=False, allow_nan=False)
         f.attrs["metrics"] = json.dumps(summary(x, y, meta), allow_nan=False)
         f.create_dataset("raw/x", data=x)

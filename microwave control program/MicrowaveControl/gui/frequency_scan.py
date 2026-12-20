@@ -1,11 +1,11 @@
 """Dedicated, operator-confirmed generator × analyzer scan."""
 from pathlib import Path
-import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
+from acquisition.frequency_grid import INTERVALS, MAX_SEGMENTS
 from acquisition.frequency_scan import FrequencyPlan, FrequencyRun
 from drivers import agilent_8565e as sa
-from gui.controls import CompactSpin, box, button, combo, scroll
+from gui.controls import CompactSpin, box, button, combo, number, scroll
 from gui.editor import card, engineering, label, split_controls
 from gui.frequency_map import FrequencyMap
 from storage.data_manager import ROOT, folder
@@ -34,19 +34,24 @@ def bandwidth(values):
     return w
 
 
-def controls(title, rows, footer=None):
+def compact_hz(value):
+    amount, unit = engineering(value).split()
+    return f"{float(amount):.7g} {unit}"
+
+
+def controls(title, badge, rows, footer=None):
     content = W.QWidget()
     grid = W.QGridLayout(content)
     grid.setContentsMargins(0,0,0,0)
-    grid.setVerticalSpacing(5)
+    grid.setVerticalSpacing(4)
     for i, row in enumerate(rows):
         for j, (caption, widget) in enumerate(row):
             grid.addWidget(label(caption,"caption"),i,2*j)
             grid.addWidget(widget,i,2*j+1)
             grid.setColumnStretch(2*j+1,1)
-    group = card(label(title,"model"), content)
-    group.layout().setContentsMargins(12,8,12,8)
-    group.layout().setSpacing(6)
+    group = card(box(label(title,"scanHeading"), None, badge), content)
+    group.layout().setContentsMargins(11,6,11,6)
+    group.layout().setSpacing(5)
     if footer:
         group.layout().addWidget(footer)
     return group
@@ -73,6 +78,15 @@ class FrequencyScan(W.QWidget):
         self.first, self.last = field(6,"GHz"), field(7,"GHz")
         self.step, self.settle = field(100,"MHz",6), field(250,"ms",3)
         self.low, self.high = field(5,"GHz"), field(7,"GHz")
+        self.segments = number(1, 1, MAX_SEGMENTS, 0)
+        self.segments.setToolTip("One sweep per segment. Each adds 600 intervals. Shared endpoints count once.")
+        self.spacing = label("—", "stepSize")
+        self.spacing.setAlignment(C.Qt.AlignCenter)
+        self.spacing.setSizePolicy(W.QSizePolicy.Ignored, W.QSizePolicy.Preferred)
+        self.drives = label("", "reading")
+        self.bins = label("", "reading")
+        self.details = button("View steps", self.show_steps)
+        self.details.setToolTip("Review each frequency window and the number of sweeps. No instrument access.")
         self.rbw, self.vbw = bandwidth(sa.RBW), bandwidth(sa.VBW)
         self.duration = field(100,"ms",3)
         self.auto = W.QCheckBox("Auto")
@@ -80,24 +94,27 @@ class FrequencyScan(W.QWidget):
         self.duration.setEnabled(False)
         self.auto.toggled.connect(self.duration.setDisabled)
         self.channel = combo(["A","B"])
-        self.settle.setToolTip("Delay after RF turns on, before each analyzer sweep.")
+        self.settle.setToolTip("Delay after RF turns on, repeated for every analyzer segment.")
         self.step.setToolTip("Program one CW frequency per row, including both endpoints.")
         self.duration.setMinimumWidth(86)
         self.channel.setFixedWidth(60)
         timing = box("Sweep",self.auto,self.duration,"Trace",self.channel)
         timing.layout().setStretch(2,1)
-        source = controls("01    Generator  •  stepped CW", [
+        source = controls("Y    Generator", self.drives, [
             (("Start",self.first),("Stop",self.last)),
             (("Step",self.step),("Settle",self.settle))])
-        analyzer = controls("02    Analyzer  •  fixed window", [
+        analyzer = controls("X    Analyzer", self.bins, [
             (("Start",self.low),("Stop",self.high)),
+            (("Segments",self.segments),("Step size",self.spacing)),
             (("RBW",self.rbw),("VBW",self.vbw))],
             timing)
         self.summary = label("", "reading", True)
         self.path = label("", "hint", True)
         self.check = W.QCheckBox("I verified the RF path and limits across the full scan.")
         self.check.toggled.connect(self.check_start)
-        self.form = scroll(box(source,analyzer,None,vertical=True))
+        form = box(source,analyzer,None,vertical=True)
+        form.setObjectName("scanForm")
+        self.form = scroll(form)
         self.start = button("Start 2D Scan", self.confirm)
         self.start.setObjectName("run")
         self.pause = button("Pause", self.toggle_pause)
@@ -106,27 +123,34 @@ class FrequencyScan(W.QWidget):
         self.graph = FrequencyMap()
         self.preview_plan = None
         self.status = label("CSV + HDF5", "notice", True)
-        self.status.setMinimumWidth(190)
+        self.status.setMinimumWidth(175)
         self.progress = W.QProgressBar()
         self.progress.setRange(0,100)
         self.progress.setValue(0)
-        self.progress.setFixedHeight(16)
+        self.progress.hide()
+        self.progress.setFixedHeight(18)
         self.destination = label("", "hint")
         self.destination.setSizePolicy(W.QSizePolicy.Ignored, W.QSizePolicy.Preferred)
         self.show_directory(self.output)
-        left = box(self.form, self.summary, self.path, self.check,
+        summary_bar = box(self.summary,self.details)
+        summary_bar.layout().setStretch(0,1)
+        left = box(self.form, summary_bar, self.path, self.check,
                    box(self.start,self.pause,self.stop), vertical=True)
+        left.layout().setSpacing(4)
         left.layout().setStretch(0,1)
         layout = W.QVBoxLayout(self)
+        layout.setSpacing(5)
+        layout.setContentsMargins(8,6,8,4)
         header = box(label("2D Frequency Scan","model"),self.read,self.devices,self.load)
         header.layout().setStretch(2,1)
         layout.addWidget(header)
-        layout.addWidget(split_controls(left,self.graph,420),1)
+        layout.addWidget(split_controls(left,self.graph,440),1)
         layout.addWidget(self.progress)
         bottom = box(self.status,self.destination,self.browse,self.open_dir)
         bottom.layout().setStretch(1,1)
         layout.addWidget(bottom)
-        for w in (self.first,self.last,self.step,self.low,self.high,self.duration,self.settle):
+        for w in (self.first,self.last,self.step,self.low,self.high,self.duration,self.settle,self.segments):
+            w.setKeyboardTracking(True)
             w.valueChanged.connect(self.changed)
         for w in (self.channel,self.rbw,self.vbw):
             w.currentIndexChanged.connect(self.changed)
@@ -169,10 +193,14 @@ class FrequencyScan(W.QWidget):
         self.directory = Path(name).parent
         self.show_directory(self.directory)
         self.open_dir.setEnabled(True)
-        self.status.setText(f"Saved map • {status} • {len(z)} rows")
+        self.status.setText(f"Saved map • {status} • X step {compact_hz((x[-1]-x[0])/(len(x)-1))}"
+                            f" • Y step {compact_hz(y[1]-y[0])}")
+        self.status.setToolTip(f"Analyzer step {engineering((x[-1]-x[0])/(len(x)-1))}   •   "
+                               f"Generator step {engineering(y[1]-y[0])}")
         self.progress.setFormat("%v / %m spectra")
         self.progress.setRange(0,len(y))
         self.progress.setValue(len(z))
+        self.progress.show()
         self.check.setChecked(False)
 
     def sessions(self):
@@ -182,7 +210,54 @@ class FrequencyScan(W.QWidget):
         return FrequencyPlan(self.first.value()*1e9,self.last.value()*1e9,self.step.value()*1e6,
                              self.low.value()*1e9,self.high.value()*1e9,self.rbw.currentData(),
                              self.vbw.currentData(),"AUTO" if self.auto.isChecked() else self.duration.value()/1000,
-                             self.settle.value()/1000,self.channel.currentText())
+                             self.settle.value()/1000,self.channel.currentText(),self.segments.value())
+
+    def show_steps(self):
+        plan = self.plan()
+        try:
+            carriers = plan.frequencies()
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        grid = plan.grid
+        dialog = W.QDialog(self)
+        dialog.setWindowTitle("2D scan plan")
+        dialog.resize(790, 550)
+        layout = W.QVBoxLayout(dialog)
+        layout.addWidget(label(f"{len(carriers):,} rows × {grid.points:,} points    •    "
+                               f"{len(carriers)*grid.segments:,} sweeps", "model"))
+        layout.addWidget(label(f"Generator    {engineering(carriers[0])} to {engineering(carriers[-1])}"
+                               f"    •    {engineering(plan.step)} per row", "reading"))
+        layout.addWidget(label(f"Analyzer    {INTERVALS} intervals × {grid.segments} segments + 1 endpoint"
+                               f"    •    {engineering(grid.spacing)} nominal step", "reading"))
+        table = W.QTableWidget(grid.segments, 5)
+        table.setHorizontalHeaderLabels(["Segment", "Start (GHz)", "Stop (GHz)", "Span", "Point spacing"])
+        table.verticalHeader().hide()
+        table.verticalHeader().setDefaultSectionSize(26)
+        table.horizontalHeader().setSectionResizeMode(W.QHeaderView.Stretch)
+        table.horizontalHeader().setSectionResizeMode(0,W.QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(4,W.QHeaderView.ResizeToContents)
+        table.setEditTriggers(W.QAbstractItemView.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        table.setSelectionBehavior(W.QAbstractItemView.SelectRows)
+        for i in range(grid.segments):
+            lo, hi = grid.bounds(i)
+            values = [str(i+1),f"{lo/1e9:.9f}",f"{hi/1e9:.9f}",compact_hz(hi-lo),f"{(hi-lo)/INTERVALS:,.6f} Hz"]
+            for j,v in enumerate(values):
+                item = W.QTableWidgetItem(v)
+                item.setToolTip(v)
+                item.setTextAlignment(C.Qt.AlignCenter)
+                table.setItem(i,j,item)
+        layout.addWidget(table)
+        total = len(carriers)*grid.segments
+        timing = (f"{total*plan.settle:g} s settling plus automatic sweep time" if plan.duration=="AUTO"
+                  else f"{total*(plan.settle+plan.duration):g} s of settling and sweeping")
+        layout.addWidget(label(f"{timing}. Instrument setup, transfers and saving add time.", "hint", True))
+        layout.addWidget(label("Each segment uses a separate RF cycle. Shared edges use the first reading. "
+                               "Point spacing sets the frequency grid. RBW controls filter bandwidth.", "hint", True))
+        layout.addWidget(box(None,button("Close",dialog.accept)))
+        dialog.exec()
+        dialog.deleteLater()
 
     def changed(self, *_):
         self.check.setChecked(False)
@@ -239,6 +314,7 @@ class FrequencyScan(W.QWidget):
         if not idle:
             self.start.setEnabled(False)
             self.check.setEnabled(False)
+            self.details.setEnabled(False)
             return
         self.pause.setText("Pause")
         if self.reading and not self.conn.busy:
@@ -251,14 +327,26 @@ class FrequencyScan(W.QWidget):
             self.check.setChecked(False)
         self.devices.setText(f"83650B   {g.address if g else 'offline'}     /     8565E   {a.address if a else 'offline'}")
         self.summary.clear()
+        self.details.setEnabled(False)
+        self.drives.clear()
+        self.bins.clear()
+        self.spacing.setText("—")
+        self.spacing.setToolTip("")
         self.check.setEnabled(False)
         try:
             plan = self.plan()
+            grid = plan.grid
+            self.spacing.setText(compact_hz(grid.spacing))
+            self.spacing.setToolTip(f"{engineering(grid.span)} ÷ ({INTERVALS} × {grid.segments})"
+                                    f" = {engineering(grid.spacing)} nominal. See View steps for exact windows.")
+            self.bins.setText(f"{grid.points:,} points   •   {compact_hz(grid.span/grid.segments)} / segment")
             carriers = plan.frequencies()
-            summary = f"{len(carriers)} rows × 601 points    •    {plan.first/1e9:g}–{plan.last/1e9:g} GHz drive"
-            self.summary.setText(summary)
+            self.drives.setText(f"{len(carriers):,} rows   •   {compact_hz(plan.step)} step")
+            self.summary.setText(f"{len(carriers):,} × {grid.points:,} points    •    "
+                                 f"{len(carriers)*grid.segments:,} sweeps")
+            self.details.setEnabled(True)
             if not self.graph.count and self.preview_plan != plan:
-                self.graph.prepare(np.linspace(plan.low,plan.high,601),carriers)
+                self.graph.prepare(grid.axis(),carriers)
                 self.preview_plan = plan
             _,g,a,d,s,limits,_,estimate = self.review()
         except ValueError as exc:
@@ -289,10 +377,12 @@ class FrequencyScan(W.QWidget):
                 "Confirm actual gain and loss at every frequency. The default 20 dB loss is an assumption.\n"
                 f"Limits   source {limits['max_dbm']:g} dBm   /   input {limits['input_limit_dbm']:g} dBm\n\n"
                 f"8565E   {a.address}    •    {engineering(plan.low)} to {engineering(plan.high)}\n"
+                f"{plan.segments} × {INTERVALS} intervals + 1 = {plan.grid.points:,} points per row\n"
+                f"{engineering(plan.grid.spacing)} nominal step   •   {plan.segments*len(hz):,} sweeps and RF cycles\n"
                 f"RBW {bw(plan.rbw)}   /   VBW {bw(plan.vbw)}   /   Sweep {duration}\n"
                 f"Reference {settings['reference']:g} dBm   /   Attenuation {settings['attenuation']:g} dB\n\n"
-                f"Enable physical RF for each row and overwrite trace {plan.channel}? "
-                "Each row requests RF OFF after measurement. Pause waits for a row boundary. "
+                f"Enable physical RF for each segment and overwrite trace {plan.channel}? "
+                "RF turns on and settles for each sweep. RF OFF is requested before retuning or pausing. "
                 "The last carrier and analyzer settings remain, including Single and View. "
                 "Check the physical RF switch after any communication error.\n\n"
                 f"Save CSV and HDF5 under {self.output}")
@@ -316,11 +406,12 @@ class FrequencyScan(W.QWidget):
         self.directory = run.directory
         self.show_directory(run.directory)
         self.open_dir.setEnabled(True)
-        self.graph.prepare(np.linspace(run.plan.low,run.plan.high,601),carriers)
+        self.graph.prepare(run.plan.grid.axis(),carriers)
         self.preview_plan = run.plan
-        self.progress.setFormat("%v / %m spectra")
-        self.progress.setRange(0,len(carriers))
+        self.progress.setRange(0,len(carriers)*run.plan.segments)
         self.progress.setValue(0)
+        self.progress.setFormat("%v / %m sweeps")
+        self.progress.show()
         self.active = run
         self.outcome = None
         self.off_result = None
@@ -360,12 +451,24 @@ class FrequencyScan(W.QWidget):
             self.status.setText(stage)
             self.path.setText(f"{stage}    •    RF {self.rf}")
             self.main.update_rf()
+        elif kind == "segment" and not run.cancel.is_set():
+            row, index, x, y = value
+            done = row*run.plan.segments+index+1
+            total = self.progress.maximum()
+            self.progress.setValue(done)
+            self.progress.setFormat(f"Row {row+1}   •   Segment {index+1} / {run.plan.segments}"
+                                    f"   •   {done:,} / {total:,} sweeps")
+            try:
+                self.graph.preview(row,index,x,y)
+            except Exception as exc:
+                self.main.log(f"Segment plot error • {exc}")
+                self.halt()
         elif kind == "row":
             x,y,meta,seconds = value
             self.total_seconds += seconds
             n = meta["index"]+1
-            total = self.progress.maximum()
-            self.progress.setValue(n)
+            total = self.progress.maximum()//run.plan.segments
+            self.progress.setValue(n*run.plan.segments)
             self.progress.setFormat(f"{n} / {total} spectra   •   ~{(total-n)*self.total_seconds/n:.0f} s remaining")
             try:
                 self.graph.append(x,y,meta)
@@ -383,7 +486,7 @@ class FrequencyScan(W.QWidget):
         else:
             run.pause.set()
             self.pause.setText("Resume")
-            self.status.setText("Pausing after this row")
+            self.status.setText("Pausing after this sweep")
 
     def halt(self):
         run = self.active
@@ -417,6 +520,7 @@ class FrequencyScan(W.QWidget):
         g, a = run.source, run.analyzer
         confirmed = (self.off_result if self.off_result is not None else run.verified_off) and g.io is not None
         self.rf = "OFF" if confirmed else "UNKNOWN • Check generator immediately"
+        self.graph.clear_preview()
         self.active = None
         self.main.settings.setEnabled(True)
         for s in (g,a):
@@ -434,6 +538,8 @@ class FrequencyScan(W.QWidget):
             self.main.generator.record(g,{"rf":"OFF"},"Scan ended. Read Settings before enabling.")
         self.conn.rf.setText(f"{g.address}   •   RF {self.rf}")
         self.conn.details.setPlainText(f"2D scan • {self.outcome} • {run.count} spectra saved to {run.directory}")
+        self.progress.setRange(0,len(self.graph.y))
+        self.progress.setValue(run.count)
         self.progress.setFormat(f"{run.count} / {self.progress.maximum()} spectra saved")
         self.status.setText(f"{self.outcome}   •   RF {self.rf}")
         self.status.setToolTip(self.status.text())

@@ -1,5 +1,5 @@
 QWidget { color:#e2ebf6; font: 10pt "Segoe UI", "DejaVu Sans"; selection-background-color:#215473; selection-color:white; }
-QMainWindow, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget::pane { background:#0c1420; border:0; }
+QMainWindow, QDialog, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget::pane { background:#0c1420; border:0; }
 QTabWidget::pane { border-top:1px solid #26374b; top:-1px; }
 QTabBar::tab { padding:10px 14px; color:#a9bbcf; background:#0c1420; border-bottom:3px solid #26374b; font-weight:600; }
 QTabBar::tab:hover {color:#eef7ff; background:#172539;}
@@ -55,3 +55,7 @@ QScrollBar:horizontal {background:#101a2a; height:10px; margin:0;}
 QScrollBar::handle {background:#3b5069;min-height:24px;min-width:24px;border-radius:4px;}
 QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;}
 QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
+
+QLabel#scanHeading {font-size:11pt; font-weight:600; color:#f1f7ff;}
+QLabel#stepSize {background:#123847; border:1px solid #22556b; border-radius:5px; font-weight:600; color:#86e7f6; padding:2px 3px;}
+QWidget#scanForm QAbstractSpinBox, QWidget#scanForm QComboBox {padding:3px 6px;}

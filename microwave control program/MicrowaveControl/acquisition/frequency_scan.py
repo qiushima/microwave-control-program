@@ -1,10 +1,10 @@
-"""A reviewed set of CW frequencies, one completed 8565E sweep per carrier."""
+"""A reviewed set of CW frequencies, one or more verified 8565E sweeps per carrier."""
 from dataclasses import dataclass, asdict
 import math
 from threading import Event
 import time
 
-import numpy as np
+from acquisition.frequency_grid import AnalyzerGrid, stitch, validate_segment
 
 from drivers import agilent_83650b as gen, agilent_8565e as sa
 from storage.data_manager import now
@@ -23,18 +23,21 @@ class FrequencyPlan:
     duration: float | str = "AUTO"
     settle: float = 0.25
     channel: str = "A"
+    segments: int = 1
+
+    @property
+    def grid(self):
+        return AnalyzerGrid(self.low, self.high, self.segments)
 
     def frequencies(self):
         if not 10e6 <= self.first < self.last <= 50e9:
             raise ValueError("Generator start and stop must increase within 10 MHz–50 GHz.")
-        if not 30 <= self.low < self.high <= 50e9 or self.high-self.low < 1000:
-            raise ValueError("Use an analyzer window of at least 1 kHz within 30 Hz–50 GHz.")
         if not math.isfinite(self.step) or self.step < 1:
             raise ValueError("Use a positive generator step of at least 1 Hz.")
-        values = (self.first, self.last, self.step, self.low, self.high)
+        values = (self.first, self.last, self.step)
         if any(abs(v-round(v)) > 1e-5 for v in values):
             raise ValueError("Use whole Hz for the generator and analyzer ranges.")
-        first, last, step = map(round, values[:3])
+        first, last, step = map(round, values)
         intervals, remainder = divmod(last-first, step)
         if remainder:
             raise ValueError("Choose a step that divides the generator range exactly.")
@@ -42,11 +45,15 @@ class FrequencyPlan:
             raise ValueError("Choose 2–10,000 rows per scan.")
         if not 0 <= self.settle <= 600 or self.channel not in ("A","B"):
             raise ValueError("Select trace A or B and 0–600 seconds of settling.")
-        sa.commands(dict(center=self.low, span=0, rbw=0, vbw=0, duration=0), self.edits())
+        grid = self.grid
+        grid.validate_size(intervals+1)
+        for j in range(grid.segments):
+            sa.commands(dict(center=self.low, span=0, rbw=0, vbw=0, duration=0), self.edits(j))
         return list(range(first, last+1, step))
 
-    def edits(self):
-        return dict(center=(self.low+self.high)/2, span=self.high-self.low,
+    def edits(self, index=0):
+        lo, hi = self.grid.bounds(index)
+        return dict(center=(lo+hi)/2, span=hi-lo,
                     rbw=self.rbw, vbw=self.vbw, duration=self.duration)
 
     def validate(self, source, analyzer, limits):
@@ -73,12 +80,14 @@ class FrequencyPlan:
         return estimate
 
 
-def check_analyzer(plan, result, original, timeout):
-    for key, target in plan.edits().items():
+def check_analyzer(plan, result, original, timeout, index=0):
+    lo, hi = plan.grid.bounds(index)
+    for key, target in plan.edits(index).items():
         if target != "AUTO" and not math.isclose(result[key], target, rel_tol=1e-12, abs_tol=1e-10):
-            raise RuntimeError("Unexpected analyzer " + key + " readback.")
-    if (not math.isclose(result["start"],plan.low,abs_tol=0.01,rel_tol=0)
-            or not math.isclose(result["stop"],plan.high,abs_tol=0.01,rel_tol=0)):
+            raise RuntimeError(f"Segment {index+1} {key} readback is {result[key]:.12g}, "
+                               f"expected {target:.12g}. Check the analyzer or use different edges.")
+    if (not math.isclose(result["start"],lo,abs_tol=0.01,rel_tol=0)
+            or not math.isclose(result["stop"],hi,abs_tol=0.01,rel_tol=0)):
         raise RuntimeError("Analyzer did not confirm the requested frequency window.")
     if any(result[k] != original[k] for k in ("reference","attenuation","units","format",
               "trigger","detector","level_offset","freq_offset","delay","ref_clock","db_per_div")):
@@ -102,15 +111,16 @@ class FrequencyRun:
         if self.cancel.is_set():
             raise InterruptedError("Stop requested.")
 
-    def wait_between_rows(self, emit):
+    def wait_with_rf_off(self, emit, between_segments=False):
         self.checkpoint()
         if self.pause.is_set():
-            emit(("stage", ("Paused between rows", "OFF")))
+            where = "segments" if between_segments else "rows"
+            emit(("stage", ("Paused between " + where, "OFF")))
             while self.pause.is_set():
                 self.cancel.wait(0.05)
                 self.checkpoint()
 
-    def acquire(self, review, emit):
+    def acquire(self, review, emit, index=0):
         # The source remains off during tuning, between rows and during all file I/O.
         self.checkpoint()
         self.verified_off = False
@@ -148,10 +158,62 @@ class FrequencyRun:
                 raise RuntimeError("RF UNKNOWN • Check the physical RF switch immediately. " + str(exc)) from exc
         emit(("stage", ("Checking spectrum", "OFF")))
         if (not meta.get("sweep_confirmed") or meta["axis"] != "Hz"
-                or meta["channel"] != "Trace " + self.plan.channel
-                or not np.allclose(x, np.linspace(self.plan.low,self.plan.high,601), rtol=0, atol=.01)):
+                or meta["channel"] != "Trace " + self.plan.channel):
             raise RuntimeError("Unexpected trace or frequency grid. Row rejected.")
+        validate_segment(self.plan.grid, index, x, y)
         return x, y, meta, enabled, captured
+
+    def configure_segment(self, baseline, index):
+        self.checkpoint()
+        if not self.verified_off:
+            raise RuntimeError("RF OFF must be confirmed before analyzer setup.")
+        changes = self.plan.edits(index)
+        # Preserve the reviewed bandwidth and timing after the initial setup.
+        if self.count or index:
+            changes = {key: changes[key] for key in ("center", "span")
+                       if changes[key] != baseline[key]}
+        if changes:
+            actual, _ = self.analyzer.execute("apply", edits=(baseline, changes), cancelled=self.cancel)
+        else:
+            actual = baseline
+        check_analyzer(self.plan, actual, self.setup, self.analyzer.timeout, index)
+        return actual
+
+    def scan_row(self, row, current, configured, reference, emit):
+        grid = self.plan.grid
+        traces, details = [], []
+        for j in range(grid.segments):
+            if j:
+                self.wait_with_rf_off(emit, between_segments=True)
+                configured = self.configure_segment(configured, j)
+            self.checkpoint()
+            if self.analyzer.execute("full") != configured:
+                raise RuntimeError("Analyzer changed between sweeps. Read both instruments again.")
+            if any(configured[key] != reference[key] for key in ("rbw","vbw","video_count")):
+                raise RuntimeError("Bandwidth or averaging changed. Check coupling or set RBW and VBW manually.")
+
+            def progress(event):
+                stage, state = event[1]
+                emit(("stage", (f"Row {row+1}  /  Segment {j+1} of {grid.segments}  •  {stage}", state)))
+
+            x, y, meta, output, stamp = self.acquire(current, progress, j)
+            expected = dict(configured, sweep_mode="SNGLS")
+            if any(meta.get(k) != value for k, value in expected.items()):
+                raise RuntimeError("Analyzer settings changed during the scan. Row rejected.")
+            configured = expected
+            traces.append((x,y))
+            details.append(dict(meta, timestamp=stamp, first_dbm=float(y[0])))
+            if grid.segments > 1:
+                emit(("segment", (row, j, x, y)))
+        x, y = stitch(grid, traces)
+        if grid.segments > 1:
+            # Preserve each native trace's settings and both readings at the seam.
+            meta = {k:v for k,v in meta.items() if k not in ("binary_hex","byte_order")}
+            meta.update(start=float(x[0]), stop=float(x[-1]), center=float((x[0]+x[-1])/2),
+                        span=float(x[-1]-x[0]), duration=sum(t["duration"] for t in details),
+                        segment_readbacks=details, shared_edge="keep earlier segment")
+        meta.update(segments=grid.segments, nominal_spacing_hz=grid.spacing, points=grid.points)
+        return x, y, meta, output, stamp, configured
 
     def run(self, emit):
         plan, g, a = self.plan, self.source, self.analyzer
@@ -173,11 +235,12 @@ class FrequencyRun:
                 raise RuntimeError("Settings changed since review. Read both instruments again.")
             self.verified_off = True
             self.checkpoint()
-            configured, _ = a.execute("apply", edits=(self.setup, plan.edits()), cancelled=self.cancel)
-            check_analyzer(plan, configured, self.setup, a.timeout)
+            configured = reference = self.configure_segment(self.setup, 0)
             for i, carrier in enumerate(carriers):
-                self.wait_between_rows(emit)
+                self.wait_with_rf_off(emit)
                 started = time.monotonic()
+                if i and plan.segments > 1:
+                    configured = self.configure_segment(configured, 0)
                 emit(("stage", (f"Tuning to {carrier/1e9:.10g} GHz", "OFF")))
                 self.verified_off = False
                 programmed, message = g.execute("program", edits=(current, {"cw_hz":carrier}, self.limits))
@@ -188,14 +251,7 @@ class FrequencyRun:
                 self.verified_off = True
                 current = programmed
                 self.checkpoint()
-                before = a.execute("full")
-                if before != configured:
-                    raise RuntimeError("Analyzer changed between sweeps. Read both instruments again.")
-                x, y, m, output, stamp = self.acquire(current, emit)
-                expected = dict(configured, sweep_mode="SNGLS")
-                if any(m.get(k) != value for k, value in expected.items()):
-                    raise RuntimeError("Analyzer settings changed during the scan. Row rejected.")
-                configured = expected
+                x, y, m, output, stamp, configured = self.scan_row(i, current, configured, reference, emit)
                 m.update(a.info, device="Spectrum", mode="2D Frequency Scan",
                          generator=output, generator_info=g.info.copy(), sample=self.sample,
                          timestamp=stamp, index=i, requested_generator_hz=carrier,

@@ -90,6 +90,10 @@ class MainWindow(W.QMainWindow):
         split = W.QSplitter(C.Qt.Vertical)
         split.addWidget(self.tabs)
         split.addWidget(bottom)
+        # A single log line leaves the scan controls visible on short displays.
+        self.console.setMinimumHeight(34)
+        self.main_split = split
+        self.initial_layout = True
         split.setSizes([750, 76])
         split.setCollapsible(0, False)
         split.setStretchFactor(0, 1)
@@ -104,6 +108,14 @@ class MainWindow(W.QMainWindow):
         self.tabs.currentChanged.connect(self.refresh)
         self.refresh()
         self.log("Offline startup • No VISA queries sent. RF status unknown.")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.initial_layout:
+            self.initial_layout = False
+            available = self.screen().availableGeometry().height()
+            if min(self.height(), available-30) < 710:
+                self.main_split.setSizes([750, 34])
 
     def refresh(self, *_):
         self.conn.sync()

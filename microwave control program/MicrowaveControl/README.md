@@ -82,7 +82,24 @@ The legacy commands CF, SP, RB, VB, RL and ST follow the [Keysight 8560E/EC prog
 
 ## 2D Frequency Scan
 
-This tab steps the 83650B through **discrete CW frequencies**. Each row contains one fresh 601-point 8565E trace over the same analyzer window. The map uses analyzer frequency (GHz) on X, generator frequency (GHz) on Y and measured power (dBm) for color. This workflow has been tested with mock instrument I/O. An automated RF-enabled scan has not been verified on the physical bench.
+This tab steps the 83650B through **discrete CW frequencies**. Each row holds the generator at one frequency while the 8565E measures one or more adjacent frequency windows. Each window contributes a fresh 601-point trace. The map uses analyzer frequency (GHz) on X, generator frequency (GHz) on Y and measured power (dBm) for color. Two adjacent Trace A sweeps were verified on the bench with generator RF off. Automated generator stepping and RF switching have been tested with mock instrument I/O only.
+
+### Choose the point spacing
+
+You can plan offline. Set the **generator Step** to choose the spacing between rows (Y). Set the analyzer **Start**, **Stop** and **Segments** to choose the spacing within a row (X). **Step size** updates while you edit. Click **View steps** for the individual windows, exact planned edges, spacing and timing. A segment is one complete sweep across part of the analyzer range.
+
+Each sweep covers 600 intervals. Adjacent sweeps share an endpoint, so one row has **600 × segments + 1 distinct points**. The nominal analyzer step equals the full span divided by **600 × segments**. RBW remains a separate filter setting.
+
+| Analyzer range | Segments | Span per sweep | Points per row | Point spacing |
+|---|---:|---:|---:|---:|
+| 5–7 GHz | 1 | 2 GHz | 601 | 3.333333 MHz |
+| 5–7 GHz | 5 | 400 MHz | 3,001 | 666.666667 kHz |
+| 5–7 GHz | 10 | 200 MHz | 6,001 | 333.333333 kHz |
+| 5–7 GHz | 50 | 40 MHz | 30,001 | 66.666667 kHz |
+
+For a 6–7 GHz generator scan in 10 MHz steps, 10 segments produce 101 rows × 6,001 points. This requires 1,010 sweeps and RF cycles. At 250 ms per segment the settling delays alone take 252.5 seconds. Sweep time, device readbacks, data transfers and saving add to this.
+
+The software allows 1–100 segments, at least 1 kHz each, and up to 20 million map points to limit memory use. It rounds shared edges to whole Hz, favoring whole-Hz centers. Check **View steps** for small differences when the span cannot divide evenly. If an instrument cannot reproduce the grid, or the actual RBW or VBW changes between segments, the scan stops. Check the readback, use round frequency boundaries and consider manual bandwidths before trying again.
 
 ### Example scan
 
@@ -91,25 +108,30 @@ This tab steps the 83650B through **discrete CW frequencies**. Each row contains
 | Generator start, stop and step | 6 GHz, 7 GHz and 100 MHz |
 | Analyzer start and stop | 5 GHz and 7 GHz |
 | RBW, VBW and sweep time | 1 MHz, 1 MHz and Auto |
-| Settling after RF ON | 250 ms per row |
+| Segments | 1 |
+| Settling after RF ON | 250 ms per segment |
 | Trace | A, overwritten at each step |
 | Matrix | 11 generator frequencies × 601 analyzer points |
 
 1. Confirm exclusive bench time, connect both instruments and stop any analyzer Run. Check the actual gain, loss and power limits across all selected frequencies in **Settings**. The default 20 dB loss is only an assumption. Enter the sample metadata before starting.
 2. On **Microwave Generator**, turn RF OFF and read settings. On **Carrier**, choose CW and fixed power. Select **Set** beside **RF power**, enter the desired level in dBm and click **Apply Settings**. Verify the readback with RF still off. Use dBm, internal leveling with ALC enabled, CW/center coupling off, AM and FM off, and no offsets, multiplier, slope or flatness correction. The scan preserves programmed power and pulse settings. Verify any pulse triggering and gating separately. Resolve any instrument warnings.
 3. On **Spectrum Analyzer**, use free run, zero trigger delay, no offsets, dBm and a supported linear frequency display. ASCII format P is recommended. Check reference level, detector, averaging and input attenuation. Apply or discard outstanding edits on both panels.
-4. Open **2D Frequency Scan** and click **Read both**. Confirm the two addresses, adjust the ranges and choose the trace. The scan uses the same generator power for every row. **Settle** is the delay after RF turns on and before the analyzer starts each sweep. With 11 rows and a 250 ms delay, settling adds 2.75 seconds to the total scan time. The step must evenly divide the generator range. The scan includes both endpoints. Check that the sweep duration fits the analyzer timeout. Use **Save to…** to choose the parent folder if desired.
-5. Verify the physical RF path and check the box. Click **Start 2D Scan** and review the physical output, scan bounds and trace overwrite before confirming. This confirmation authorizes RF ON during each row. The analyzer settings are applied once with RF off and rechecked at every row. The software tunes the generator with RF off, verifies the carrier, enables RF, waits for settling, requests a new sweep and requires a completion reply. It checks the source and requests verified RF OFF before saving the row.
-6. **Pause** takes effect between rows with RF off. **Resume** continues the same run. **Stop** cancels further steps and requests RF OFF. **Emergency RF OFF** also targets other connected 83650B sources. An in-flight VISA request may take time to finish. If communication fails, check the physical RF switch immediately. Software cannot guarantee shutdown during a bus or device failure.
-7. Click any acquired map row or use the row selector to inspect the corresponding spectrum. The display scales colors to the measured range. When finished, verify RF is off locally. The last carrier and analyzer settings remain in place, including Single and View. Click **Read both** again before a new scan.
+4. Open **2D Frequency Scan** and click **Read both**. Confirm the two addresses, adjust the ranges and choose the trace. The scan uses the same generator power for every row. **Settle** is the delay after RF turns on and before the analyzer starts each sweep. With 11 rows, one segment and a 250 ms delay, settling adds 2.75 seconds. The generator step must evenly divide the generator range. The scan includes both endpoints. Check that the sweep duration fits the analyzer timeout. Use **Save to…** to choose the parent folder if desired.
+5. Verify the physical RF path and check the box. Click **Start 2D Scan** and review the physical output, scan bounds and trace overwrite before confirming. The software tunes the generator once per row with RF off. Each segment configures and checks the analyzer with RF off, verifies the generator, enables RF, waits for settling, triggers a fresh sweep and checks its completion. It checks the generator again and requests verified RF OFF before the next segment. The map previews each segment and saves only complete rows.
+6. **Pause** takes effect between sweeps with RF off. **Resume** continues the same run. **Stop** cancels further steps and requests RF OFF. **Emergency RF OFF** also targets other connected 83650B sources. An in-flight VISA request may take time to finish. If communication fails, check the physical RF switch immediately. Software cannot guarantee shutdown during a bus or device failure.
+7. Click any acquired map row or use the row selector to inspect the corresponding spectrum. Drag the color bar to set contrast. **Reset zoom** restores automatic levels. When several columns share a screen pixel, the map displays their highest power. Zoom in to inspect individual points. When finished, verify RF is off locally. The last carrier and final analyzer segment remain in place, including Single and View. Click **Read both** again before a new scan.
+
+### Bench check
+
+With RF off, two Trace A sweeps from 5.9–6.0 and 6.0–6.1 GHz produced 1,201 distinct points at 166.667 kHz spacing. This verified the analyzer windows, trace transfers and stitching. It did not test RF-enabled automation or amplitude calibration.
 
 ### Saved results
 
 Each run creates a unique dated directory under **data** or the selected parent. **Open folder** shows the files. Earlier completed rows remain on disk after a stop. A new scan creates a new directory.
 
-- **map.h5** opens in **2D Frequency Scan → Open map**. It stores analyzer_hz, planned_generator_hz, generator_hz and power_dbm. The completed_rows attribute identifies the valid rows. Unmeasured rows are NaN. The file also contains the review settings, time and completion status.
+- **map.h5** opens in **2D Frequency Scan → Open map**. It stores analyzer_hz, planned_generator_hz, generator_hz and power_dbm. New files include segment_edges_hz, segments and nominal_spacing_hz. Older 601-point maps remain readable. The completed_rows attribute identifies the valid rows. Unmeasured rows are NaN. The file also contains the review settings, time and completion status.
 - **matrix.csv** contains analyzer frequencies in Hz across the header, generator frequency in Hz in column one, and raw dBm readings in the matrix.
-- **row_00001.h5**, **row_00002.h5** and subsequent files contain individual raw spectra and readbacks. Inspect a single row using **Data Analysis → Open HDF5**.
+- **row_00001.h5**, **row_00002.h5** and subsequent files contain individual raw spectra and readbacks. At each shared boundary the stitched spectrum keeps the earlier measurement. The segment_readbacks metadata stores each segment’s settings, time and first reading, including the second observation of the shared edge. Inspect a single row using **Data Analysis → Open HDF5**.
 
 ## Acquire a spectrum
 
@@ -136,8 +158,8 @@ The Lorentzian fit uses linear power and a constant background. The complex fit 
 
 | Status | Scope |
 |---|---|
-| Hardware verified | Windows VISA enumeration, exclusive sessions, identification and basic settings readback for both instruments. The 8565E also completed an extended read, span change, one Trace A sweep and 601-point ASCII transfer with the generator fixed at 6 GHz. |
-| Implemented, hardware unverified | Automated 2D frequency scans and RF switching between rows.  Other analyzer edits, repeated sweeps, Trace B and binary transfer, generator extended readback, programming and RF switching, USB-TMC and LAN identification. Absolute amplitude calibration has not been verified. |
+| Hardware verified | Windows VISA enumeration, exclusive sessions, identification and basic settings readback for both instruments. The 8565E also completed an extended read, span change, one Trace A sweep and 601-point ASCII transfer with the generator fixed at 6 GHz. Two adjacent windows were stitched with RF off. |
+| Implemented, hardware unverified | Automated 2D frequency scans and RF switching between segments. Other analyzer edits, repeated sweeps, Trace B and binary transfer, generator extended readback, programming and RF switching, USB-TMC and LAN identification. Absolute amplitude calibration has not been verified. |
 | Pending | Bench comparison of all writes, trace accuracy and additional firmware/option behavior, VNA model and calibration readback, additional trace formats and warning decoding. |
 | Unsupported by hardware | No such determination made without identifying the actual instruments and options. |
 

@@ -12,7 +12,7 @@ A Windows desktop application for an HP 8565E spectrum analyzer and an HP 83650B
 
 ## 2D Frequency Scan
 
-The [scan guide](microwave%20control%20program/MicrowaveControl/README.md#2d-frequency-scan) covers discrete generator steps, the fixed analyzer window, RF output review, live power maps and automatic CSV and HDF5 saving. The automated scan has been tested offline with mocked VISA instruments.
+The [scan guide](microwave%20control%20program/MicrowaveControl/README.md#2d-frequency-scan) covers discrete generator steps, segmented analyzer sweeps and live step sizes, RF output review, live power maps and automatic CSV and HDF5 saving. Set **Segments** to 10 for 6,001 points per row. **View steps** previews each range and point spacing offline. Two adjacent sweeps were tested on the analyzer with RF off. Automated RF switching was tested with mock instruments only.
 
 ## Bench use
 
